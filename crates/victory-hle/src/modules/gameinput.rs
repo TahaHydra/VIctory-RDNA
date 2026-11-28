@@ -1,5 +1,5 @@
 //! `gameinput.dll`: input devices from the host. Gamepads come from XInput
-//! or DualShock 4 Raw Input; while none is connected, the keyboard drives one
+//! or native PlayStation Raw Input; while none is connected, the keyboard drives one
 //! stand-in gamepad (`FALLBACK_BUTTONS`). The keyboard is a device of its own
 //! too. A poll thread turns host state into readings (a new one per change)
 //! and runs device callbacks on connect and disconnect.
@@ -1200,9 +1200,9 @@ mod host {
                     self.xinput_active = true;
                     std::array::from_fn(|slot| self.pad(slot))
                 }
-                Input::DualShock | Input::Auto => {
-                    let sony = controllers::dualshock_pads();
-                    if sony.iter().any(Option::is_some) || self.profile.source == Input::DualShock {
+                Input::Sony | Input::Auto => {
+                    let sony = controllers::sony_pads();
+                    if sony.iter().any(Option::is_some) || self.profile.source == Input::Sony {
                         sony
                     } else {
                         self.xinput_active = true;

@@ -112,9 +112,9 @@ WINEPREFIX="$HOME/.wine-victory" sh ./launch.sh
 | **Rebuild before play** | Off | Re-runs Cargo before launching on Windows. |
 | **Environment overrides** | Empty | Under **Advanced**, enter one `VICTORY_NAME=value` per line (e.g. `VICTORY_PANEL=1`). |
 
-On Windows, open **Controllers…** in the launcher to choose an input source and test buttons, sticks, and triggers. Automatic mode prefers a connected DualShock 4 over XInput. Cross maps to Xbox A, Circle to B, Square to X, and Triangle to Y by default. In **Bindings**, choose a physical button or use **Bind** and press it on the controller. Stick deadzone, inversion, and swapping are under **Controller**.
+On Windows, open **Controllers…** in the launcher to choose an input source and test buttons, sticks, and triggers. Automatic mode prefers native PlayStation input over XInput. Cross maps to Xbox A, Circle to B, Square to X, and Triangle to Y by default. In **Bindings**, choose a physical button or use **Bind** and press it on the controller. Stick deadzone, inversion, and swapping are under **Controller**.
 
-**Save** applies the profile the next time a game starts, including when launched through PowerShell. The profile lives at `%LOCALAPPDATA%\VIctory-RDNA\controller.ini`. Set `VICTORY_CONTROLLER_CONFIG` to use a different path. Native DualShock 4 input covers buttons, sticks, and triggers. Rumble is available through XInput.
+**Save** applies the profile the next time a game starts, including when launched through PowerShell. The profile lives at `%LOCALAPPDATA%\VIctory-RDNA\controller.ini`. Set `VICTORY_CONTROLLER_CONFIG` to use a different path. Native DualShock 4, DualSense, and DualSense Edge input covers buttons, sticks, and triggers over USB and Bluetooth. Rumble is available through XInput.
 
 Every session automatically saves a fresh timestamped log without overwriting older captures:
 - **Windows launcher data & logs:** `%LOCALAPPDATA%\VIctory-RDNA`

@@ -1,4 +1,4 @@
-//! Native DualShock 4 input and the launcher's controller profile.
+//! Native PlayStation controller input and the launcher's controller profile.
 
 use std::collections::BTreeMap;
 use std::io::{self, Write};
@@ -18,7 +18,7 @@ use super::*;
 pub(super) enum Input {
     #[default]
     Auto,
-    DualShock,
+    Sony,
     XInput,
     Keyboard,
 }
@@ -65,7 +65,7 @@ impl Profile {
             let value = value.trim();
             match key.trim() {
                 "source" => profile.source = match value {
-                    "dualshock" => Input::DualShock,
+                    "dualshock" => Input::Sony,
                     "xinput" => Input::XInput,
                     "keyboard" => Input::Keyboard,
                     _ => Input::Auto,
@@ -134,16 +134,34 @@ impl Profile {
     }
 }
 
-/// USB and basic Bluetooth reports start immediately after the report ID.
-/// Extended Bluetooth reports have two additional transport bytes.
-fn decode(report: &[u8]) -> Option<PadState> {
-    let offset = match report.first()? {
-        0x01 => 1,
-        0x11 => 3,
+#[derive(Clone, Copy)]
+enum Sony {
+    DualShock4,
+    DualSense,
+}
+
+impl Sony {
+    fn from_hid(vendor: u32, product: u32) -> Option<Self> {
+        match (vendor, product) {
+            (0x054c, 0x05c4 | 0x09cc) => Some(Self::DualShock4),
+            (0x054c, 0x0ce6 | 0x0df2) => Some(Self::DualSense),
+            _ => None,
+        }
+    }
+}
+
+fn decode(model: Sony, report: &[u8]) -> Option<PadState> {
+    let (offset, triggers_first) = match (model, *report.first()?) {
+        (Sony::DualShock4, 0x01) => (1, false),
+        (Sony::DualShock4, 0x11) => (3, false),
+        (Sony::DualSense, 0x01) if report.len() >= 64 => (1, true),
+        (Sony::DualSense, 0x01) => (1, false),
+        (Sony::DualSense, 0x31) => (2, true),
         _ => return None,
     };
-    let [lx, ly, rx, ry, face, shoulders, _, lt, rt] =
-        *report.get(offset..)?.first_chunk::<9>()?;
+    let [lx, ly, rx, ry, a, b, _, d, e] = *report.get(offset..)?.first_chunk::<9>()?;
+    // Full DualSense reports move the triggers before the counter and buttons.
+    let (face, shoulders, lt, rt) = if triggers_first { (d, e, a, b) } else { (a, b, d, e) };
     let dpad = match face & 0x0f {
         0 => UP,
         1 => UP | RIGHT,
@@ -177,23 +195,28 @@ fn decode(report: &[u8]) -> Option<PadState> {
     })
 }
 
-static SONY: Mutex<BTreeMap<usize, PadState>> = Mutex::new(BTreeMap::new());
+struct SonyPad {
+    model: Sony,
+    state: Option<PadState>,
+}
 
-pub(super) fn dualshock_pads() -> [Option<PadState>; PADS] {
+static SONY: Mutex<BTreeMap<usize, SonyPad>> = Mutex::new(BTreeMap::new());
+
+pub(super) fn sony_pads() -> [Option<PadState>; PADS] {
     static STARTED: OnceLock<()> = OnceLock::new();
     STARTED.get_or_init(|| {
         let (ready, started) = mpsc::sync_channel(1);
-        match std::thread::Builder::new().name("victory-dualshock".into()).spawn(move || receive(ready)) {
+        match std::thread::Builder::new().name("victory-sony-input".into()).spawn(move || receive(ready)) {
             Ok(_) => {
                 if let Err(error) = started.recv().unwrap_or_else(|_| Err(io::Error::other("input thread exited"))) {
-                    tracing::warn!(%error, "DualShock input unavailable");
+                    tracing::warn!(%error, "native PlayStation input unavailable");
                 }
             }
-            Err(error) => tracing::warn!(%error, "could not start DualShock input"),
+            Err(error) => tracing::warn!(%error, "could not start native PlayStation input"),
         }
     });
     let sony = lock(&SONY);
-    let mut pads = sony.values().copied();
+    let mut pads = sony.values().filter_map(|pad| pad.state);
     std::array::from_fn(|_| pads.next())
 }
 
@@ -208,10 +231,10 @@ fn add_device(handle: HANDLE) {
     }
     // SAFETY: dwType selected the HID union member.
     let hid = unsafe { info.Anonymous.hid };
-    if hid.dwVendorId == 0x054c && matches!(hid.dwProductId, 0x05c4 | 0x09cc)
-        && hid.usUsagePage == 1 && matches!(hid.usUsage, 4 | 5)
+    if hid.usUsagePage == 1 && matches!(hid.usUsage, 4 | 5)
+        && let Some(model) = Sony::from_hid(hid.dwVendorId, hid.dwProductId)
     {
-        lock(&SONY).entry(handle as usize).or_default();
+        lock(&SONY).entry(handle as usize).or_insert(SonyPad { model, state: None });
     }
 }
 
@@ -258,8 +281,8 @@ fn read_input(raw: HRAWINPUT) {
     if report_size == 0 {
         return;
     }
-    if let Some(state) = hid[8..].chunks_exact(report_size).take(reports).filter_map(decode).last() {
-        *pad = state;
+    if let Some(state) = hid[8..].chunks_exact(report_size).take(reports).filter_map(|report| decode(pad.model, report)).last() {
+        pad.state = Some(state);
     }
 }
 
@@ -306,7 +329,7 @@ pub fn controller_status(watch: bool) -> io::Result<()> {
     let mut output = io::stdout().lock();
     loop {
         let mut sep = "";
-        for (source, pads) in [("dualshock", dualshock_pads()), ("xinput", host::xinput_pads())] {
+        for (source, pads) in [("dualshock", sony_pads()), ("xinput", host::xinput_pads())] {
             for (slot, pad) in pads.into_iter().enumerate() {
                 let Some(pad) = pad else { continue };
                 write!(output, "{sep}{source},{slot},{},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3}",
@@ -333,19 +356,37 @@ mod tests {
         let controls = [0, 0, 128, 255, 0x23, 0x91, 0, 255, 64];
         let usb = [&[1][..], &controls].concat();
         let bluetooth = [&[0x11, 0xc0, 0][..], &controls].concat();
-        let state = decode(&usb).unwrap();
-        assert_eq!(decode(&bluetooth), Some(state));
+        let state = decode(Sony::DualShock4, &usb).unwrap();
+        assert_eq!(decode(Sony::DualShock4, &bluetooth), Some(state));
         assert_eq!(state.buttons, A | DOWN | RIGHT | LEFT_SHOULDER | VIEW | RIGHT_STICK);
         assert_eq!((state.left_x, state.left_y, state.right_x, state.right_y), (-1.0, 1.0, 0.0, -1.0));
         assert_eq!(state.left_trigger, 1.0);
         assert_eq!(state.right_trigger, 64.0 / 255.0);
-        assert!(decode(&[1, 2, 3]).is_none());
+        assert!(decode(Sony::DualShock4, &[1, 2, 3]).is_none());
+    }
+
+    #[test]
+    fn dualsense_reports_keep_sticks_triggers_and_buttons() {
+        let mut usb = [0; 64];
+        usb[0] = 0x01;
+        usb[1..11].copy_from_slice(&[0, 0, 128, 255, 200, 64, 0, 0x23, 0x92, 0]);
+        let mut bluetooth = [0; 78];
+        bluetooth[0] = 0x31;
+        bluetooth[2..12].copy_from_slice(&usb[1..11]);
+        let short = [0x01, 0, 0, 128, 255, 0x23, 0x92, 0, 200, 64];
+        let model = Sony::from_hid(0x054c, 0x0ce6).unwrap();
+        let state = decode(model, &bluetooth).unwrap();
+        assert_eq!(decode(model, &usb), Some(state));
+        assert_eq!(decode(model, &short), Some(state));
+        assert_eq!(state.buttons, A | DOWN | RIGHT | RIGHT_SHOULDER | VIEW | RIGHT_STICK);
+        assert_eq!((state.left_x, state.left_y, state.right_x, state.right_y), (-1.0, 1.0, 0.0, -1.0));
+        assert_eq!((state.left_trigger, state.right_trigger), (200.0 / 255.0, 64.0 / 255.0));
     }
 
     #[test]
     fn remapping_preserves_other_controls_and_disables_unbound_buttons() {
         let profile = Profile::parse("source=dualshock\nbuttons=0,1,3,14,4,5,6,7,8,9,10,11,12,13\ndeadzone=0.12\ninvert_right_y=1");
-        assert_eq!(profile.source, Input::DualShock);
+        assert_eq!(profile.source, Input::Sony);
         let pad = profile.apply(PadState { buttons: B | Y, left_x: 0.04, right_y: 1.0, left_trigger: 0.5, ..Default::default() });
         assert_eq!(pad.buttons, A | Y);
         assert_eq!((pad.left_x, pad.right_y, pad.left_trigger), (0.0, -1.0, 0.5));

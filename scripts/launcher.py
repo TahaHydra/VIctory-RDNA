@@ -273,8 +273,8 @@ def entry(parent, variable, width=25):
 
 
 PAD_SOURCES = {
-    "Automatic (DualShock 4 first)": "auto",
-    "DualShock 4": "dualshock",
+    "Automatic (PlayStation first)": "auto",
+    "PlayStation (DualShock 4 / DualSense)": "dualshock",
     "XInput (Xbox)": "xinput",
     "Keyboard only": "keyboard",
 }
@@ -421,7 +421,7 @@ class ControllerSettings:
         except queue.Empty:
             states = None
         if states is not None:
-            names = {"dualshock": "DualShock 4", "xinput": "XInput"}
+            names = {"dualshock": "PlayStation", "xinput": "XInput"}
             connected = ", ".join(f"{names[source]} {slot + 1}" for source, slot, _, _ in states)
             self.devices.set(f"Connected  {connected}" if connected else "No gamepad detected")
             source = PAD_SOURCES[self.source.get()]
